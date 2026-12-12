@@ -1,0 +1,51 @@
+name: news-digest
+
+on:
+  schedule:
+    - cron: "0 * * * *"   # hourly, UTC; the app decides which topics are due in IST
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Optional topic id to run right now, ignoring its schedule"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: news-digest
+  cancel-in-progress: false
+
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install --no-cache-dir -r requirements.txt
+
+      - name: Run digest
+        env:
+          CURRENTS_API_KEY: ${{ secrets.CURRENTS_API_KEY }}
+          GNEWS_API_KEY: ${{ secrets.GNEWS_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          FORCE_TOPIC: ${{ github.event.inputs.topic }}
+        run: |
+          if [ -n "$FORCE_TOPIC" ]; then
+            python -m app.main --topic "$FORCE_TOPIC"
+          else
+            python -m app.main
+          fi

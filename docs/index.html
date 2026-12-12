@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>News Digest Control Panel</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --fg:#1b1f24; --muted:#657080; --line:#dde1e7; --accent:#2457d6; --bad:#c0392b; --good:#1e8449; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#14171c; --card:#1d2128; --fg:#e8ebef; --muted:#97a1ae; --line:#2e343d; --accent:#6c9bff; --bad:#ff7b6b; --good:#4cc38a; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.45 system-ui,sans-serif; background:var(--bg); color:var(--fg); }
+  main { max-width:860px; margin:0 auto; padding:24px 16px 80px; }
+  h1 { font-size:22px; margin:0 0 4px; } h2 { font-size:16px; margin:0 0 12px; }
+  .muted { color:var(--muted); font-size:13px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin:14px 0; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; }
+  .row > label { flex:1 1 180px; }
+  label { display:block; font-size:12px; color:var(--muted); }
+  input, textarea, select { width:100%; margin-top:3px; padding:8px 10px; font:inherit; color:var(--fg); background:var(--bg); border:1px solid var(--line); border-radius:6px; }
+  textarea { resize:vertical; min-height:54px; }
+  button { font:inherit; padding:8px 14px; border-radius:6px; border:1px solid var(--line); background:var(--card); color:var(--fg); cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.danger { color:var(--bad); }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0; }
+  .chip { display:inline-flex; gap:6px; align-items:center; padding:2px 4px 2px 10px; border:1px solid var(--line); border-radius:99px; font-variant-numeric:tabular-nums; }
+  .chip button { border:0; background:none; padding:0 6px; color:var(--muted); }
+  .chip.bad { border-color:var(--bad); }
+  .time-add { display:flex; gap:6px; align-items:center; }
+  .time-add input { width:auto; margin:0; }
+  #status { position:sticky; top:0; z-index:5; margin:0 -16px; padding:8px 16px; font-size:13px; background:var(--bg); border-bottom:1px solid var(--line); }
+  #status.err { color:var(--bad); } #status.ok { color:var(--good); }
+  .errs { color:var(--bad); font-size:13px; margin:8px 0 0; padding-left:18px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; } td,th { text-align:left; padding:6px 4px; border-bottom:1px solid var(--line); }
+  a { color:var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>News Digest Control Panel</h1>
+  <p class="muted">Static page: no server. It edits <code>config/topics.json</code> and triggers the workflow through the GitHub API using your token. Digests still arrive on Telegram.</p>
+  <div id="status" role="status">Not connected.</div>
+
+  <section class="card" id="connect">
+    <h2>1. Connect to GitHub</h2>
+    <div class="row">
+      <label>Repository (owner/name)<input id="repo" placeholder="you/news-digest" autocomplete="off"></label>
+      <label>Fine-grained token<input id="token" type="password" placeholder="github_pat_…" autocomplete="off"></label>
+    </div>
+    <p class="muted">Token scope: only this repository; permissions <b>Contents: read/write</b> and <b>Actions: read/write</b>. Kept in this tab's session storage and cleared when the tab closes, unless you tick the box.</p>
+    <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="remember" style="width:auto;margin:0"> Remember token on this device (localStorage)</label>
+    <p><button class="primary" id="connectBtn">Connect &amp; load topics</button></p>
+  </section>
+
+  <section id="editor" hidden>
+    <div class="card">
+      <h2>2. Global settings</h2>
+      <div class="row">
+        <label>Timezone (IANA)<input id="tz"></label>
+        <label>News window (hours)<input id="win" type="number" min="0.5" max="48" step="0.5"></label>
+      </div>
+    </div>
+    <div id="topics"></div>
+    <p class="row" style="align-items:center">
+      <button id="addTopic">+ Add topic</button>
+      <button class="primary" id="save">Save to GitHub</button>
+      <button id="reload">Discard changes</button>
+      <span class="muted" id="dirty"></span>
+    </p>
+    <ul class="errs" id="errs"></ul>
+
+    <div class="card">
+      <h2>3. Recent workflow runs</h2>
+      <p class="row"><button id="refreshRuns">Refresh</button></p>
+      <table><thead><tr><th>When</th><th>Trigger</th><th>Result</th><th></th></tr></thead><tbody id="runs"></tbody></table>
+    </div>
+  </section>
+</main>
+
+<script>
+"use strict";
+const WORKFLOW = "digest.yml";
+const CONFIG_PATH = "config/topics.json";
+const ID_RE = /^[A-Za-z0-9_-]+$/, TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const $ = (id) => document.getElementById(id);
+
+let gh = null;        // {repo, token, branch}
+let sha = null;       // blob sha of topics.json as loaded
+let state = null;     // working copy {timezone, window_hours, topics}
+let loadedJson = "";  // serialized form as loaded, to detect edits
+
+// ---------------------------------------------------------------- helpers
+function h(tag, props = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  return el;
+}
+function setStatus(msg, kind = "") { const s = $("status"); s.textContent = msg; s.className = kind; }
+
+async function api(path, opts = {}) {
+  const res = await fetch(`https://api.github.com/repos/${gh.repo}${path}`, {
+    ...opts,
+    headers: {
+      Accept: "application/vnd.github+json",
+      Authorization: `Bearer ${gh.token}`,
+      "X-GitHub-Api-Version": "2022-11-28",
+      ...(opts.body ? { "Content-Type": "application/json" } : {}),
+    },
+  });
+  if (!res.ok) {
+    let detail = "";
+    try { detail = (await res.json()).message || ""; } catch {}
+    const hint = res.status === 401 ? " (bad or expired token)" : res.status === 403 || res.status === 404 ? " (check repo name and token permissions)" : "";
+    throw new Error(`GitHub ${res.status}: ${detail}${hint}`);
+  }
+  return res.status === 204 ? null : res.json();
+}
+const b64encode = (s) => { const bytes = new TextEncoder().encode(s); let bin = ""; bytes.forEach((b) => (bin += String.fromCharCode(b))); return btoa(bin); };
+const b64decode = (s) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\n/g, "")), (c) => c.charCodeAt(0)));
+const slug = (x) => x.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+// The exact config that will be saved: fills blank ids from the name and blank keywords from the name.
+function prepared() {
+  const used = new Set(state.topics.map((t) => t.id.trim()).filter(Boolean));
+  return {
+    timezone: String(state.timezone).trim(),
+    window_hours: state.window_hours,
+    topics: state.topics.map((t) => {
+      const name = t.name.trim();
+      let id = t.id.trim();
+      if (!id) {
+        const base = slug(name);
+        id = base;
+        for (let n = 2; id && used.has(id); n++) id = `${base}-${n}`;
+        if (id) used.add(id);
+      }
+      return { id, name, description: t.description.trim(), query: t.query.trim() || name,
+        times: [...t.times].sort(), words: t.words, max_stories: t.max_stories, min_relevance: t.min_relevance };
+    }),
+  };
+}
+const serialize = () => JSON.stringify(prepared(), null, 2) + "\n";
+
+// ---------------------------------------------------------------- validation (mirrors app/config.py)
+function validate(s) {
+  const errs = [];
+  try { new Intl.DateTimeFormat("en", { timeZone: s.timezone }); } catch { errs.push(`Unknown timezone "${s.timezone}".`); }
+  if (!(s.window_hours > 0 && s.window_hours <= 48)) errs.push("News window must be between 0 and 48 hours.");
+  if (!s.topics.length) errs.push("Add at least one topic.");
+  const seen = new Set();
+  s.topics.forEach((t, i) => {
+    const n = `Topic ${i + 1}${t.name ? ` (${t.name})` : ""}`;
+    if (!t.name) errs.push(`${n}: enter a topic name.`);
+    if (!ID_RE.test(t.id)) errs.push(`${n}: could not make an ID; use letters/digits in the name or set an ID (letters, digits, "_" or "-").`);
+    if (seen.has(t.id)) errs.push(`${n}: duplicate id.`);
+    seen.add(t.id);
+    if (t.description.length > 500) errs.push(`${n}: description is over 500 characters.`);
+    if (!t.times.length) errs.push(`${n}: add at least one time.`);
+    t.times.forEach((x) => { if (!TIME_RE.test(x)) errs.push(`${n}: invalid time "${x}".`); });
+    if (new Set(t.times).size !== t.times.length) errs.push(`${n}: duplicate times.`);
+    if (!Number.isInteger(t.words) || t.words < 30 || t.words > 400) errs.push(`${n}: words must be 30–400.`);
+    if (!Number.isInteger(t.max_stories) || t.max_stories < 1 || t.max_stories > 10) errs.push(`${n}: max stories must be 1–10.`);
+    if (!Number.isInteger(t.min_relevance) || t.min_relevance < 0 || t.min_relevance > 10) errs.push(`${n}: min relevance must be 0–10.`);
+  });
+  return errs;
+}
+
+// ---------------------------------------------------------------- rendering
+function render() {
+  $("tz").value = state.timezone;
+  $("win").value = state.window_hours;
+  const box = $("topics");
+  box.replaceChildren(...state.topics.map(topicCard));
+  refreshDirty();
+}
+
+function topicCard(t, idx) {
+  const on = (key, conv = (v) => v) => (e) => { t[key] = conv(e.target.value); refreshDirty(); };
+  const field = (label, key, attrs = {}, conv) => {
+    const input = h("input", attrs);
+    input.value = t[key];
+    input.addEventListener("input", on(key, conv));
+    return h("label", {}, label, input);
+  };
+  const area = (label, key, rows, placeholder) => {
+    const el = h("textarea", { rows: String(rows), placeholder });
+    el.value = t[key];
+    el.addEventListener("input", on(key));
+    return h("label", { style: "margin-top:10px" }, label, el);
+  };
+
+  const chips = h("div", { class: "chips" });
+  const drawChips = () => chips.replaceChildren(...[...t.times].sort().map((x) =>
+    h("span", { class: "chip" }, x, h("button", { title: "Remove", onclick: () => { t.times = t.times.filter((y) => y !== x); drawChips(); refreshDirty(); } }, "×"))));
+  drawChips();
+  const timeInput = h("input", { type: "time" });
+  const addTime = h("button", { onclick: () => {
+    if (!TIME_RE.test(timeInput.value) || t.times.includes(timeInput.value)) return;
+    t.times.push(timeInput.value); timeInput.value = ""; drawChips(); refreshDirty();
+  } }, "Add time");
+
+  const runBtn = h("button", { onclick: () => runNow(prepared().topics[idx].id) }, "Run now");
+  const delBtn = h("button", { class: "danger", onclick: () => {
+    if (confirm(`Remove topic "${t.name || "this topic"}"?`)) { state.topics.splice(idx, 1); render(); }
+  } }, "Remove");
+
+  return h("div", { class: "card" },
+    h("div", { class: "row", style: "justify-content:space-between;align-items:center;margin-bottom:8px" },
+      h("strong", {}, t.name || "New topic"), h("span", { class: "row", style: "gap:6px" }, runBtn, delBtn)),
+    field("Topic name", "name", { placeholder: "e.g. Sanofi" }),
+    area("Describe what you want (what counts as relevant news)", "description", 2,
+      "e.g. Company news, drug approvals, trials and earnings. Ignore stock tips and ads."),
+    h("label", { style: "margin-top:10px" }, "Times you want the digest (IST)"),
+    chips, h("div", { class: "time-add" }, timeInput, addTime),
+    h("div", { class: "row", style: "margin-top:10px" },
+      field("Digest length (words, 30–400)", "words", { type: "number", min: "30", max: "400" }, (v) => parseInt(v, 10))),
+    h("details", { style: "margin-top:10px" }, h("summary", { class: "muted" }, "Advanced"),
+      h("div", { class: "row", style: "margin-top:8px" },
+        field("Search keywords (blank = topic name; keep short)", "query", { placeholder: "defaults to the topic name" }),
+        field("ID (blank = made from name)", "id"),
+        field("Max stories (1–10)", "max_stories", { type: "number", min: "1", max: "10" }, (v) => parseInt(v, 10)),
+        field("Min relevance (0–10)", "min_relevance", { type: "number", min: "0", max: "10" }, (v) => parseInt(v, 10)))));
+}
+
+function refreshDirty() {
+  const dirty = serialize() !== loadedJson;
+  $("dirty").textContent = dirty ? "Unsaved changes — “Run now” uses the last saved version." : "";
+  const errs = validate(prepared());
+  $("errs").replaceChildren(...errs.map((e) => h("li", {}, e)));
+  $("save").disabled = !dirty || errs.length > 0;
+}
+
+// ---------------------------------------------------------------- actions
+async function connect() {
+  const repo = $("repo").value.trim(), token = $("token").value.trim();
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !token) return setStatus("Enter owner/name and a token.", "err");
+  gh = { repo, token, branch: "main" };
+  const store = $("remember").checked ? localStorage : sessionStorage;
+  localStorage.removeItem("nd_token"); sessionStorage.removeItem("nd_token");
+  store.setItem("nd_token", token); localStorage.setItem("nd_repo", repo);
+  try {
+    setStatus("Connecting…");
+    gh.branch = (await api("")).default_branch;
+    await loadTopics();
+    $("editor").hidden = false;
+    setStatus(`Connected to ${repo} (${gh.branch}).`, "ok");
+    refreshRuns();
+  } catch (e) { setStatus(e.message, "err"); }
+}
+
+async function loadTopics() {
+  const file = await api(`/contents/${CONFIG_PATH}?ref=${encodeURIComponent(gh.branch)}`);
+  sha = file.sha;
+  const data = JSON.parse(b64decode(file.content));
+  state = {
+    timezone: data.timezone ?? "Asia/Kolkata",
+    window_hours: data.window_hours ?? 5,
+    topics: (data.topics ?? []).map((t) => ({
+      id: t.id, name: t.name, description: t.description ?? "", query: t.query, times: [...(t.times ?? [])],
+      words: t.words ?? 150, max_stories: t.max_stories ?? 5, min_relevance: t.min_relevance ?? 8,
+    })),
+  };
+  loadedJson = serialize();
+  render();
+}
+
+async function save() {
+  const errs = validate(prepared());
+  if (errs.length) return;
+  try {
+    setStatus("Saving…");
+    const body = JSON.stringify({
+      message: "Update topics via control panel",
+      content: b64encode(serialize()), sha, branch: gh.branch,
+    });
+    const res = await api(`/contents/${CONFIG_PATH}`, { method: "PUT", body });
+    sha = res.content.sha; state = prepared(); loadedJson = serialize(); render();
+    setStatus("Saved. The next scheduled run uses the new config.", "ok");
+  } catch (e) {
+    setStatus(/409|422/.test(e.message) ? "Conflict: topics.json changed on GitHub. Click “Discard changes” to reload, then re-apply your edit." : e.message, "err");
+  }
+}
+
+async function runNow(topicId) {
+  if (!topicId || !JSON.parse(loadedJson).topics.some((t) => t.id === topicId)) return setStatus("Save this topic first.", "err");
+  try {
+    setStatus(`Triggering ${topicId}…`);
+    await api(`/actions/workflows/${WORKFLOW}/dispatches`, { method: "POST", body: JSON.stringify({ ref: gh.branch, inputs: { topic: topicId } }) });
+    setStatus(`Run started for “${topicId}”. The digest should reach Telegram within a minute or two.`, "ok");
+    setTimeout(refreshRuns, 4000);
+  } catch (e) { setStatus(e.message + " — is the topic saved to GitHub yet?", "err"); }
+}
+
+async function refreshRuns() {
+  try {
+    const data = await api(`/actions/workflows/${WORKFLOW}/runs?per_page=8`);
+    const rows = data.workflow_runs.map((r) => {
+      const result = r.status === "completed" ? r.conclusion : r.status;
+      const link = h("a", { href: r.html_url, target: "_blank", rel: "noopener noreferrer" }, "view");
+      return h("tr", {}, h("td", {}, new Date(r.created_at).toLocaleString()), h("td", {}, r.event),
+        h("td", { style: `color:var(--${result === "success" ? "good" : result === "failure" ? "bad" : "muted"})` }, result), h("td", {}, link));
+    });
+    $("runs").replaceChildren(...(rows.length ? rows : [h("tr", {}, h("td", { colspan: "4", class: "muted" }, "No runs yet."))]));
+  } catch (e) { setStatus(e.message, "err"); }
+}
+
+// ---------------------------------------------------------------- wiring
+$("connectBtn").addEventListener("click", connect);
+$("save").addEventListener("click", save);
+$("reload").addEventListener("click", () => loadTopics().then(() => setStatus("Reloaded from GitHub.", "ok")).catch((e) => setStatus(e.message, "err")));
+$("refreshRuns").addEventListener("click", refreshRuns);
+$("addTopic").addEventListener("click", () => {
+  state.topics.push({ id: "", name: "", description: "", query: "", times: ["09:00"], words: 150, max_stories: 5, min_relevance: 8 });
+  render();
+});
+$("tz").addEventListener("input", (e) => { state.timezone = e.target.value.trim(); refreshDirty(); });
+$("win").addEventListener("input", (e) => { state.window_hours = parseFloat(e.target.value); refreshDirty(); });
+$("repo").value = localStorage.getItem("nd_repo") || "";
+const savedToken = localStorage.getItem("nd_token") || sessionStorage.getItem("nd_token");
+if (savedToken) { $("token").value = savedToken; $("remember").checked = !!localStorage.getItem("nd_token"); }
+</script>
+</body>
+</html>
