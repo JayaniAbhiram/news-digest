@@ -125,3 +125,18 @@ def test_config_rejects_duplicate_ids_and_bad_times():
         AppConfig.model_validate({"topics": [base, base]})
     with pytest.raises(ValueError):
         AppConfig.model_validate({"topics": [{**base, "times": ["25:00"]}]})
+
+
+def test_forced_free_text_topic_becomes_one_off_topic():
+    from app.main import resolve_forced
+
+    [t] = resolve_forced(CFG, ["Ai Tech"], words=80)
+    assert (t.name, t.query, t.words) == ("Ai Tech", "Ai Tech", 80)
+    assert CFG.topics[0].words == 150  # config untouched
+
+
+def test_forced_matches_saved_topic_by_id_or_name():
+    from app.main import resolve_forced
+
+    assert resolve_forced(CFG, ["AI"])[0].query == "ai"
+    assert resolve_forced(CFG, ["markets"])[0].id == "mkt"

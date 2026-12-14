@@ -73,6 +73,16 @@
     <ul class="errs" id="errs"></ul>
 
     <div class="card">
+      <h2>Run any topic now (one-off, nothing is saved)</h2>
+      <div class="row">
+        <label style="flex:3 1 260px">Topic (any text, e.g. “Tesla earnings”)<input id="adhocTopic" placeholder="Type any topic"></label>
+        <label style="flex:1 1 120px">Words (30–400)<input id="adhocWords" type="number" min="30" max="400" value="150"></label>
+        <button class="primary" id="adhocRun">Send digest now</button>
+      </div>
+      <p class="muted">Uses the last 5 hours of news and sends one Telegram message. Keep it to a short phrase; every word must appear in an article.</p>
+    </div>
+
+    <div class="card">
       <h2>3. Recent workflow runs</h2>
       <p class="row"><button id="refreshRuns">Refresh</button></p>
       <table><thead><tr><th>When</th><th>Trigger</th><th>Result</th><th></th></tr></thead><tbody id="runs"></tbody></table>
@@ -316,6 +326,17 @@ $("connectBtn").addEventListener("click", connect);
 $("save").addEventListener("click", save);
 $("reload").addEventListener("click", () => loadTopics().then(() => setStatus("Reloaded from GitHub.", "ok")).catch((e) => setStatus(e.message, "err")));
 $("refreshRuns").addEventListener("click", refreshRuns);
+$("adhocRun").addEventListener("click", async () => {
+  const topic = $("adhocTopic").value.trim(), words = parseInt($("adhocWords").value, 10);
+  if (!topic || topic.length > 100) return setStatus("Enter a topic (up to 100 characters).", "err");
+  if (!(words >= 30 && words <= 400)) return setStatus("Words must be 30–400.", "err");
+  try {
+    setStatus(`Starting a digest for “${topic}”…`);
+    await api(`/actions/workflows/${WORKFLOW}/dispatches`, { method: "POST", body: JSON.stringify({ ref: gh.branch, inputs: { topic, words: String(words) } }) });
+    setStatus(`Started “${topic}”. The digest should reach Telegram within a minute or two.`, "ok");
+    setTimeout(refreshRuns, 4000);
+  } catch (e) { setStatus(e.message, "err"); }
+});
 $("addTopic").addEventListener("click", () => {
   state.topics.push({ id: "", name: "", description: "", query: "", times: ["09:00"], words: 150, max_stories: 5, min_relevance: 8 });
   render();

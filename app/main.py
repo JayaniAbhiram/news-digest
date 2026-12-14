@@ -10,6 +10,7 @@ import argparse
 import asyncio
 import logging
 import os
+import re
 import sys
 import uuid
 from collections.abc import Awaitable, Callable
@@ -22,6 +23,8 @@ import httpx
 from app.ai.gemini_summary import summarize_with_gemini, verify_with_gemini
 from app.ai.groq_filter import classify_with_groq
 from app.ai.mistral_fallback import classify_with_mistral, summarize_with_mistral, verify_with_mistral
+from pydantic import ValidationError
+
 from app.config import AppConfig, Settings, TopicConfig, load_config, load_dotenv, load_trusted_domains
 from app.dedupe import dedupe_articles
 from app.digest import (
@@ -90,6 +93,28 @@ def due_topics(
         if slots:
             result.append((topic, max(slots)))
     return result
+
+
+def slugify(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+
+def resolve_forced(config: AppConfig, names: list[str], words: int | None = None) -> list[TopicConfig]:
+    """Turn ``--topic`` values into topics.
+
+    A value matching a configured topic (by id or name, case/spacing-insensitive) uses that
+    topic's settings. Anything else becomes a one-off topic: the text is both its name and its
+    search keywords, with default settings. Nothing is saved.
+    """
+    resolved: list[TopicConfig] = []
+    for raw in names:
+        key = slugify(raw)
+        known = next((t for t in config.topics if t.id.lower() == raw.lower() or slugify(t.name) == key or t.id == key), None)
+        topic = known or TopicConfig(id=key or "adhoc", name=raw.strip(), query=raw.strip(), times=["00:00"])
+        if words is not None:
+            topic = topic.model_copy(update={"words": words})
+        resolved.append(TopicConfig.model_validate(topic.model_dump()))
+    return resolved
 
 
 # --------------------------------------------------------------------------- stages
@@ -260,7 +285,8 @@ async def _alert(ctx: RunContext, topic: TopicConfig, reason: str) -> None:
 # --------------------------------------------------------------------------- CLI
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="python -m app.main", description="Stateless news digest")
-    p.add_argument("--topic", action="append", default=[], help="force this topic id now, ignoring schedule (repeatable)")
+    p.add_argument("--topic", action="append", default=[], help="run now, ignoring the schedule: a configured topic id/name, or any free text for a one-off topic (repeatable)")
+    p.add_argument("--words", type=int, help="digest length in words for this run (30-400)")
     p.add_argument("--dry-run", action="store_true", help="print messages instead of sending to Telegram")
     return p.parse_args(argv)
 
@@ -279,14 +305,17 @@ async def amain(argv: list[str] | None = None, now: datetime | None = None) -> i
         logger.error("invalid configuration (%s)", type(exc).__name__)
         return 2
 
-    forced = {t.strip() for t in args.topic if t.strip()} or None
+    forced = [t.strip() for t in args.topic if t.strip()]
     if forced:
-        unknown = forced - {t.id for t in config.topics}
-        if unknown:
-            logger.error("unknown topic id(s): %s", ", ".join(sorted(unknown)))
+        try:
+            topics = resolve_forced(config, forced, args.words)
+        except ValidationError as exc:
+            logger.error("invalid topic or --words value (%s)", "; ".join(e["loc"][-1] + ": " + e["msg"] for e in exc.errors()))
             return 2
-
-    due = due_topics(config, now, forced)
+        now_local = now.astimezone(config.tz)
+        due = [(t, now_local) for t in topics]
+    else:
+        due = due_topics(config, now)
     if not due:
         logger.info("no topic due at %s; nothing to do", now.astimezone(config.tz).strftime("%Y-%m-%d %H:%M %Z"))
         return 0

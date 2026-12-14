@@ -64,6 +64,10 @@ The workflow cron is `0 * * * *` (top of every UTC hour), which is **:30 past th
 
 **Use:** Connect → for each topic enter a name, a description of what you want, the times, and the digest length in words (search keywords, ID, max stories and relevance sit under *Advanced* and default sensibly) → *Save to GitHub* (creates a commit; the page validates with the same rules as the app) → *Run now* on a topic to send its digest immediately. "Run now" uses the last *saved* config. A public Pages site is visible to anyone, but it holds no secrets; without your token it can do nothing.
 
+## Run any topic on demand
+
+In **Actions → news-digest → Run workflow**, type any topic (e.g. `Tesla earnings`) and optionally a word count. The panel has the same box ("Run any topic now"). Nothing is saved. Add a topic to `config/topics.json` only if you want it on a schedule.
+
 ## Local testing
 
 ```bash
@@ -76,7 +80,7 @@ python -m app.main --topic ai --dry-run  # run a topic now, print instead of sen
 python -m app.main                       # normal scheduled behaviour
 ```
 
-`--topic ID` (repeatable) bypasses the schedule; `--dry-run` skips Telegram (so the Telegram variables aren't needed). Set `LOG_LEVEL=DEBUG` to see rejected domains.
+`--topic TEXT` (repeatable) bypasses the schedule: a saved topic's id or name uses its settings, and any other text runs as a one-off topic (e.g. `--topic "Tesla earnings" --words 100`); `--dry-run` skips Telegram (so the Telegram variables aren't needed). Set `LOG_LEVEL=DEBUG` to see rejected domains.
 
 ## Behaviour details
 
