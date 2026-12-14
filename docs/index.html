@@ -230,7 +230,7 @@ function topicCard(t, idx) {
     field("Topic name", "name", { placeholder: "e.g. Sanofi" }),
     area("Describe what you want (what counts as relevant news)", "description", 2,
       "e.g. Company news, drug approvals, trials and earnings. Ignore stock tips and ads."),
-    h("label", { style: "margin-top:10px" }, "Times you want the digest (IST)"),
+    h("label", { style: "margin-top:10px" }, "Times you want the digest (IST; sent at the next :00 or :30)"),
     chips, h("div", { class: "time-add" }, timeInput, addTime),
     h("div", { class: "row", style: "margin-top:10px" },
       field("Digest length (words, 30–400)", "words", { type: "number", min: "30", max: "400" }, (v) => parseInt(v, 10)),

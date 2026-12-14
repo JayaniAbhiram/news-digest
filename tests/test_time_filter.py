@@ -85,33 +85,33 @@ def ids(now_utc):
     return sorted(t.id for t, _ in due_topics(CFG, now_utc))
 
 
-def test_hourly_utc_cron_hits_half_hour_ist_slot():
+def test_due_exactly_on_time_in_ist():
     # 23:30 UTC == 05:00 IST -> both topics scheduled at 05:00 are due, separately
     assert ids(datetime(2026, 12, 11, 23, 30, tzinfo=timezone.utc)) == ["ai", "mkt"]
+    assert ids(datetime(2026, 12, 12, 0, 0, tzinfo=timezone.utc)) == []  # 05:30 IST: next slot
 
 
-def test_run_at_0000_utc_is_0530_ist_matches_0500_slot_once():
-    assert ids(datetime(2026, 12, 12, 0, 0, tzinfo=timezone.utc)) == ["ai", "mkt"]
-    assert ids(datetime(2026, 12, 12, 1, 0, tzinfo=timezone.utc)) == []  # 06:30 IST
+def test_time_between_runs_is_sent_by_the_next_run():
+    cfg = AppConfig.model_validate({"topics": [{"id": "a", "name": "A", "query": "q", "times": ["07:16"]}]})
+    at = lambda h, m: [t.id for t, _ in due_topics(cfg, datetime(2026, 12, 12, h, m, tzinfo=timezone.utc))]
+    assert at(1, 30) == []      # 07:00 IST
+    assert at(2, 0) == ["a"]    # 07:30 IST
+    assert at(2, 30) == []      # 08:00 IST
 
 
 def test_slot_across_midnight():
-    # 18:00 UTC == 23:30 IST: only the 23:30 slot is due
-    assert ids(datetime(2026, 12, 12, 18, 0, tzinfo=timezone.utc)) == ["mkt"]
-    # 18:30 UTC == 00:00 IST: 00:00 slot due now, yesterday's 23:30 slot is 30 min old -> also due
-    assert ids(datetime(2026, 12, 12, 18, 30, tzinfo=timezone.utc)) == ["ai", "mkt"]
-    # 19:00 UTC == 00:30 IST: 23:30 slot is exactly 60 min old -> not due; 00:00 slot 30 min old -> due
-    assert ids(datetime(2026, 12, 12, 19, 0, tzinfo=timezone.utc)) == ["ai"]
+    cfg = AppConfig.model_validate({"topics": [{"id": "a", "name": "A", "query": "q", "times": ["23:45"]}]})
+    due = due_topics(cfg, datetime(2026, 12, 12, 18, 30, 20, tzinfo=timezone.utc))  # 00:00:20 IST
+    assert [(t.id, slot.day) for t, slot in due] == [("a", 12)]
 
 
 def test_nothing_due_returns_empty():
     assert ids(datetime(2026, 12, 12, 3, 0, tzinfo=timezone.utc)) == []  # 08:30 IST
 
 
-def test_each_time_matches_exactly_one_hourly_run():
-    runs = [datetime(2026, 12, 12, h, 0, tzinfo=timezone.utc) for h in range(24)]
-    hits = sum("other" in ids(r) for r in runs)
-    assert hits == 1
+def test_each_time_matches_exactly_one_half_hourly_run():
+    runs = [datetime(2026, 12, 12, h, m, 40, tzinfo=timezone.utc) for h in range(24) for m in (0, 30)]
+    assert sum("other" in ids(r) for r in runs) == 1
 
 
 def test_forced_topic_ignores_schedule():

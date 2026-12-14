@@ -1,8 +1,8 @@
 name: news-digest
 
+# No GitHub `schedule:` trigger on purpose: it is often late or skipped. An external timer
+# (cron-job.org) calls this workflow every 30 minutes; see README "Scheduling".
 on:
-  schedule:
-    - cron: "0 * * * *"   # hourly, UTC; the app decides which topics are due in IST
   workflow_dispatch:
     inputs:
       topic:

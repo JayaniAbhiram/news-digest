@@ -1,6 +1,6 @@
 # news-digest
 
-A stateless news digest. Every hour GitHub Actions starts the app, which works out which topics are due in IST, fetches the last 5 hours of news for each, filters and verifies it with LLMs, and sends **one Telegram message per topic**. Nothing is stored: no database, no cache, no files written at runtime.
+A stateless news digest. Every 30 minutes a free external timer starts the app on GitHub Actions, which works out which topics are due in IST, fetches the last 5 hours of news for each, filters and verifies it with LLMs, and sends **one Telegram message per topic**. Nothing is stored: no database, no cache, no files written at runtime.
 
 ```
 Currents (GNews fallback) → 5h window → trusted domains → dedupe → cap 20
@@ -51,9 +51,25 @@ Edit `config/topics.json`:
 
 Each topic runs through the pipeline on its own and gets its own message; topics are never merged.
 
-### How scheduling works
+## Scheduling
 
-The workflow cron is `0 * * * *` (top of every UTC hour), which is **:30 past the hour in IST**. A configured time is *due* when it falls in the 60 minutes before the run: `0 ≤ now − time < 60 min`. So `05:00` IST is served by the run at 05:30 IST (00:00 UTC), and each time matches exactly one run. The digest header shows the configured slot (`05:00 IST`); the news window is measured from the actual run time. If no topic is due the app exits 0.
+GitHub's own cron is often late or skipped, so the workflow has no `schedule:` trigger. A free external timer starts it every 30 minutes, and the app sends each topic whose time fell in the last 30 minutes (`0 ≤ now − time < 30 min`). A 07:16 topic is sent at about 07:30; times on the hour or half hour are sent on time.
+
+1. Make a fine-grained token limited to this repo with only **Actions: read and write**.
+2. Sign up at [cron-job.org](https://cron-job.org) and create a cronjob:
+
+| Setting | Value |
+|---|---|
+| URL | `https://api.github.com/repos/<you>/<repo>/actions/workflows/digest.yml/dispatches` |
+| Schedule | every 30 minutes (minutes 0 and 30), timezone Asia/Kolkata |
+| Request method | `POST` |
+| Header `Authorization` | `Bearer <token>` |
+| Header `Accept` | `application/vnd.github+json` |
+| Request body | `{"ref":"main"}` |
+
+3. Use **Test run**: HTTP `204` means success, and a new run appears in the Actions tab. Turn on failure notifications, so you hear about an expired token.
+
+Keep the interval and `SLOT_MINUTES` in `app/main.py` equal, or digests will be duplicated or missed. Running the workflow by hand with every box empty shortly after a scheduled time sends that digest a second time.
 
 ## Control panel (optional web page)
 
@@ -98,6 +114,6 @@ python -m app.main                       # normal scheduled behaviour
 - **Currents** (~600 requests/day on the free plan): each run makes **one request per topic** using `query` as-is. Currents has no `OR` operator and treats several words as AND, so keep the query to one short phrase or a few broad words (e.g. `artificial intelligence`, not `OpenAI OR Anthropic`). Results can lag publication by a while and skew towards smaller outlets, so after the trusted-domain filter many runs legitimately yield "No significant … news". Currents gives no publisher field; the domain is used, which is why an allowlist is required.
 - **GNews** free tier: 100 requests/day, 10 articles per request, and articles are delayed (~12 h on the free plan), so it mainly helps when Currents errors. It is used only when Currents fails or returns nothing eligible.
 - **LLM free tiers** (Groq, Gemini, Mistral) have per-minute and per-day limits that change; a burst of topics at the same slot can hit 429s. Topics run sequentially and fall back across providers, but a day-quota exhaustion on every provider produces failure alerts.
-- **GitHub Actions cron** is best-effort: runs can be delayed by many minutes at busy times. A delay beyond ~30 min can push a run into the next hour and skip that slot's topics (or, rarely, run them late). Scheduled workflows are also disabled after 60 days without repo activity.
+- **Timer**: if cron-job.org or GitHub is down at a slot, that digest is skipped, not sent late. A private repo uses about 1,440 of the 2,000 free Actions minutes a month (assuming ~1 min per run).
 - **Verification quality** depends on the LLM's ability to spot syndicated copies; it cannot be perfect. `VERIFIED` means "two trusted publishers reported it", not that the claim is true.
 - Five slots a day are 5 h apart except for a 4 h gap (20:00 → 00:00); articles near a boundary can appear in adjacent digests because nothing is remembered between runs.

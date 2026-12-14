@@ -47,7 +47,7 @@ from app.telegram import TelegramError, send_message
 logger = logging.getLogger("app.main")
 
 MAX_ARTICLES = 20
-SLOT_MINUTES = 60  # the workflow runs hourly
+SLOT_MINUTES = 30  # must equal the external timer interval
 T = TypeVar("T")
 
 
@@ -70,10 +70,10 @@ class RunContext:
 def due_topics(
     config: AppConfig, now_utc: datetime, only: set[str] | None = None
 ) -> list[tuple[TopicConfig, datetime]]:
-    """Topics whose configured IST time fell within the current hourly slot.
+    """Topics whose configured IST time fell within the current 30-minute slot.
 
-    A time ``t`` is due when ``0 <= now - t < 60 min``. The hourly cron fires on the
-    hour in UTC (= :30 in IST), so each configured time matches exactly one run.
+    A time ``t`` is due when ``0 <= now - t < SLOT_MINUTES``. The workflow is triggered
+    every 30 minutes (at :00 and :30), so each configured time matches exactly one run.
     ``only`` forces the named topics regardless of schedule (manual runs).
     """
     now_local = now_utc.astimezone(config.tz)
