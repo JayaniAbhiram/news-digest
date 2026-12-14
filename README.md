@@ -40,6 +40,7 @@ Edit `config/topics.json`:
   "description": "Indian market moves, RBI and earnings. Ignore stock tips.", // optional; guides the relevance filter
   "query": "stock market",    // short search keywords; sent as ONE request per run
   "words": 150,               // digest length, 30-400
+  "window_hours": 12,         // optional: look back this far (max 48); default is the file-level value
   "times": ["09:00", "18:00"],// HH:MM, Asia/Kolkata
   "max_stories": 5,           // 1-10
   "min_relevance": 8          // 0-10, inclusive threshold for the Groq score
@@ -66,7 +67,7 @@ The workflow cron is `0 * * * *` (top of every UTC hour), which is **:30 past th
 
 ## Run any topic on demand
 
-In **Actions → news-digest → Run workflow**, type any topic (e.g. `Tesla earnings`) and optionally a word count. The panel has the same box ("Run any topic now"). Nothing is saved. Add a topic to `config/topics.json` only if you want it on a schedule.
+In **Actions → news-digest → Run workflow**, type any topic (e.g. `Tesla earnings`) and optionally a word count and how many hours back to look. The panel has the same box ("Run any topic now"). Nothing is saved. Add a topic to `config/topics.json` only if you want it on a schedule.
 
 ## Local testing
 
@@ -80,7 +81,7 @@ python -m app.main --topic ai --dry-run  # run a topic now, print instead of sen
 python -m app.main                       # normal scheduled behaviour
 ```
 
-`--topic TEXT` (repeatable) bypasses the schedule: a saved topic's id or name uses its settings, and any other text runs as a one-off topic (e.g. `--topic "Tesla earnings" --words 100`); `--dry-run` skips Telegram (so the Telegram variables aren't needed). Set `LOG_LEVEL=DEBUG` to see rejected domains.
+`--topic TEXT` (repeatable) bypasses the schedule: a saved topic's id or name uses its settings, and any other text runs as a one-off topic (e.g. `--topic "Tesla earnings" --words 100 --hours 12`); `--dry-run` skips Telegram (so the Telegram variables aren't needed). Set `LOG_LEVEL=DEBUG` to see rejected domains.
 
 ## Behaviour details
 

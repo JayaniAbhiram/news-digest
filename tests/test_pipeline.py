@@ -259,3 +259,12 @@ def test_per_topic_word_count_and_description_are_used():
     # the summary prompt carries the topic's own target
     assert any("exactly 60 words" in p for p in [json.dumps(x) for x in
                [json.loads(r.content) for r in b.calls if r.url.host == "generativelanguage.googleapis.com"]])
+
+
+def test_topic_window_hours_overrides_default():
+    old = [item("OpenAI unveils new artificial intelligence model", AI_URL_1, 9)]
+    assert run(Backend(news=old)) == "empty"  # default 5h
+    wide = TOPIC.model_copy(update={"window_hours": 12})
+    b = Backend(news=old)
+    assert run(b, topic=wide) == "sent"
+    assert "Last 12 hours" in b.telegram[0]["text"]

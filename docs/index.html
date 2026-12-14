@@ -60,7 +60,7 @@
       <h2>2. Global settings</h2>
       <div class="row">
         <label>Timezone (IANA)<input id="tz"></label>
-        <label>News window (hours)<input id="win" type="number" min="0.5" max="48" step="0.5"></label>
+        <label>Default: news from the last N hours<input id="win" type="number" min="0.5" max="48" step="0.5"></label>
       </div>
     </div>
     <div id="topics"></div>
@@ -77,9 +77,10 @@
       <div class="row">
         <label style="flex:3 1 260px">Topic (any text, e.g. “Tesla earnings”)<input id="adhocTopic" placeholder="Type any topic"></label>
         <label style="flex:1 1 120px">Words (30–400)<input id="adhocWords" type="number" min="30" max="400" value="150"></label>
+        <label style="flex:1 1 120px">From last N hours<input id="adhocHours" type="number" min="1" max="48" step="0.5" value="5"></label>
         <button class="primary" id="adhocRun">Send digest now</button>
       </div>
-      <p class="muted">Uses the last 5 hours of news and sends one Telegram message. Keep it to a short phrase; every word must appear in an article.</p>
+      <p class="muted">Sends one Telegram message. Keep it to a short phrase; every word must appear in an article.</p>
     </div>
 
     <div class="card">
@@ -152,7 +153,8 @@ function prepared() {
         if (id) used.add(id);
       }
       return { id, name, description: t.description.trim(), query: t.query.trim() || name,
-        times: [...t.times].sort(), words: t.words, max_stories: t.max_stories, min_relevance: t.min_relevance };
+        times: [...t.times].sort(), words: t.words, ...(t.window_hours == null ? {} : { window_hours: t.window_hours }),
+        max_stories: t.max_stories, min_relevance: t.min_relevance };
     }),
   };
 }
@@ -175,6 +177,7 @@ function validate(s) {
     if (!t.times.length) errs.push(`${n}: add at least one time.`);
     t.times.forEach((x) => { if (!TIME_RE.test(x)) errs.push(`${n}: invalid time "${x}".`); });
     if (new Set(t.times).size !== t.times.length) errs.push(`${n}: duplicate times.`);
+    if (t.window_hours !== undefined && !(t.window_hours > 0 && t.window_hours <= 48)) errs.push(`${n}: news hours must be between 0 and 48.`);
     if (!Number.isInteger(t.words) || t.words < 30 || t.words > 400) errs.push(`${n}: words must be 30–400.`);
     if (!Number.isInteger(t.max_stories) || t.max_stories < 1 || t.max_stories > 10) errs.push(`${n}: max stories must be 1–10.`);
     if (!Number.isInteger(t.min_relevance) || t.min_relevance < 0 || t.min_relevance > 10) errs.push(`${n}: min relevance must be 0–10.`);
@@ -195,7 +198,7 @@ function topicCard(t, idx) {
   const on = (key, conv = (v) => v) => (e) => { t[key] = conv(e.target.value); refreshDirty(); };
   const field = (label, key, attrs = {}, conv) => {
     const input = h("input", attrs);
-    input.value = t[key];
+    input.value = t[key] ?? "";
     input.addEventListener("input", on(key, conv));
     return h("label", {}, label, input);
   };
@@ -230,7 +233,8 @@ function topicCard(t, idx) {
     h("label", { style: "margin-top:10px" }, "Times you want the digest (IST)"),
     chips, h("div", { class: "time-add" }, timeInput, addTime),
     h("div", { class: "row", style: "margin-top:10px" },
-      field("Digest length (words, 30–400)", "words", { type: "number", min: "30", max: "400" }, (v) => parseInt(v, 10))),
+      field("Digest length (words, 30–400)", "words", { type: "number", min: "30", max: "400" }, (v) => parseInt(v, 10)),
+      field("News from the last N hours (blank = default)", "window_hours", { type: "number", min: "1", max: "48", step: "0.5" }, (v) => (v === "" ? null : parseFloat(v)))),
     h("details", { style: "margin-top:10px" }, h("summary", { class: "muted" }, "Advanced"),
       h("div", { class: "row", style: "margin-top:8px" },
         field("Search keywords (blank = topic name; keep short)", "query", { placeholder: "defaults to the topic name" }),
@@ -274,7 +278,7 @@ async function loadTopics() {
     window_hours: data.window_hours ?? 5,
     topics: (data.topics ?? []).map((t) => ({
       id: t.id, name: t.name, description: t.description ?? "", query: t.query, times: [...(t.times ?? [])],
-      words: t.words ?? 150, max_stories: t.max_stories ?? 5, min_relevance: t.min_relevance ?? 8,
+      words: t.words ?? 150, window_hours: t.window_hours ?? null, max_stories: t.max_stories ?? 5, min_relevance: t.min_relevance ?? 8,
     })),
   };
   loadedJson = serialize();
@@ -327,18 +331,19 @@ $("save").addEventListener("click", save);
 $("reload").addEventListener("click", () => loadTopics().then(() => setStatus("Reloaded from GitHub.", "ok")).catch((e) => setStatus(e.message, "err")));
 $("refreshRuns").addEventListener("click", refreshRuns);
 $("adhocRun").addEventListener("click", async () => {
-  const topic = $("adhocTopic").value.trim(), words = parseInt($("adhocWords").value, 10);
+  const topic = $("adhocTopic").value.trim(), words = parseInt($("adhocWords").value, 10), hours = parseFloat($("adhocHours").value);
   if (!topic || topic.length > 100) return setStatus("Enter a topic (up to 100 characters).", "err");
   if (!(words >= 30 && words <= 400)) return setStatus("Words must be 30–400.", "err");
+  if (!(hours > 0 && hours <= 48)) return setStatus("Hours must be between 0 and 48.", "err");
   try {
     setStatus(`Starting a digest for “${topic}”…`);
-    await api(`/actions/workflows/${WORKFLOW}/dispatches`, { method: "POST", body: JSON.stringify({ ref: gh.branch, inputs: { topic, words: String(words) } }) });
+    await api(`/actions/workflows/${WORKFLOW}/dispatches`, { method: "POST", body: JSON.stringify({ ref: gh.branch, inputs: { topic, words: String(words), hours: String(hours) } }) });
     setStatus(`Started “${topic}”. The digest should reach Telegram within a minute or two.`, "ok");
     setTimeout(refreshRuns, 4000);
   } catch (e) { setStatus(e.message, "err"); }
 });
 $("addTopic").addEventListener("click", () => {
-  state.topics.push({ id: "", name: "", description: "", query: "", times: ["09:00"], words: 150, max_stories: 5, min_relevance: 8 });
+  state.topics.push({ id: "", name: "", description: "", query: "", times: ["09:00"], words: 150, window_hours: null, max_stories: 5, min_relevance: 8 });
   render();
 });
 $("tz").addEventListener("input", (e) => { state.timezone = e.target.value.trim(); refreshDirty(); });

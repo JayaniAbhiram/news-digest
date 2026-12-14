@@ -13,6 +13,10 @@ on:
         description: "Optional: digest length in words for this run (30-400)"
         required: false
         default: ""
+      hours:
+        description: "Optional: fetch news from the last N hours (up to 48)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -48,8 +52,10 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           FORCE_TOPIC: ${{ github.event.inputs.topic }}
           FORCE_WORDS: ${{ github.event.inputs.words }}
+          FORCE_HOURS: ${{ github.event.inputs.hours }}
         run: |
           args=()
           if [ -n "$FORCE_TOPIC" ]; then args+=(--topic "$FORCE_TOPIC"); fi
           if [ -n "$FORCE_WORDS" ]; then args+=(--words "$FORCE_WORDS"); fi
+          if [ -n "$FORCE_HOURS" ]; then args+=(--hours "$FORCE_HOURS"); fi
           python -m app.main "${args[@]}"

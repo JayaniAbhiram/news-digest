@@ -99,7 +99,9 @@ def slugify(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
 
 
-def resolve_forced(config: AppConfig, names: list[str], words: int | None = None) -> list[TopicConfig]:
+def resolve_forced(
+    config: AppConfig, names: list[str], words: int | None = None, hours: float | None = None
+) -> list[TopicConfig]:
     """Turn ``--topic`` values into topics.
 
     A value matching a configured topic (by id or name, case/spacing-insensitive) uses that
@@ -113,6 +115,8 @@ def resolve_forced(config: AppConfig, names: list[str], words: int | None = None
         topic = known or TopicConfig(id=key or "adhoc", name=raw.strip(), query=raw.strip(), times=["00:00"])
         if words is not None:
             topic = topic.model_copy(update={"words": words})
+        if hours is not None:
+            topic = topic.model_copy(update={"window_hours": hours})
         resolved.append(TopicConfig.model_validate(topic.model_dump()))
     return resolved
 
@@ -132,7 +136,7 @@ async def run_with_fallback(stage: str, providers: list[tuple[str, Callable[[], 
 
 async def gather_articles(ctx: RunContext, topic: TopicConfig, counts: dict[str, int]) -> list[Article]:
     """Fetch -> time filter -> domain filter -> dedupe -> cap, using GNews only as a fallback."""
-    window = ctx.config.window_hours
+    window = topic.window_hours or ctx.config.window_hours
     start = ctx.now - timedelta(hours=window)
     s = ctx.settings
     sources: list[tuple[str, Callable[[], Awaitable[list[Article]]]]] = []
@@ -244,7 +248,7 @@ async def process_topic(ctx: RunContext, topic: TopicConfig, slot: datetime) -> 
     """Run the pipeline for ONE topic and send ONE message. Returns sent|empty|failed."""
     counts: dict[str, int] = {}
     status = "failed"
-    window = ctx.config.window_hours
+    window = topic.window_hours or ctx.config.window_hours
     try:
         text: str | None = None
         articles = await gather_articles(ctx, topic, counts)
@@ -287,6 +291,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="python -m app.main", description="Stateless news digest")
     p.add_argument("--topic", action="append", default=[], help="run now, ignoring the schedule: a configured topic id/name, or any free text for a one-off topic (repeatable)")
     p.add_argument("--words", type=int, help="digest length in words for this run (30-400)")
+    p.add_argument("--hours", type=float, help="look back this many hours for this run (up to 48)")
     p.add_argument("--dry-run", action="store_true", help="print messages instead of sending to Telegram")
     return p.parse_args(argv)
 
@@ -308,9 +313,9 @@ async def amain(argv: list[str] | None = None, now: datetime | None = None) -> i
     forced = [t.strip() for t in args.topic if t.strip()]
     if forced:
         try:
-            topics = resolve_forced(config, forced, args.words)
+            topics = resolve_forced(config, forced, args.words, args.hours)
         except ValidationError as exc:
-            logger.error("invalid topic or --words value (%s)", "; ".join(e["loc"][-1] + ": " + e["msg"] for e in exc.errors()))
+            logger.error("invalid topic, --words or --hours value (%s)", "; ".join(e["loc"][-1] + ": " + e["msg"] for e in exc.errors()))
             return 2
         now_local = now.astimezone(config.tz)
         due = [(t, now_local) for t in topics]

@@ -24,6 +24,7 @@ class TopicConfig(BaseModel):
     query: str = Field(min_length=1)
     description: str = Field(default="", max_length=500)
     words: int = Field(default=150, ge=30, le=400)
+    window_hours: float | None = Field(default=None, gt=0, le=48)  # None = global setting
     times: list[str] = Field(min_length=1)
     max_stories: int = Field(default=5, ge=1, le=10)
     min_relevance: int = Field(default=8, ge=0, le=10)
