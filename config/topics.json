@@ -4,48 +4,15 @@
   "topics": [
     {
       "id": "ai",
-      "name": "Artificial Intelligence",
+      "name": "Ai Tech",
+      "description": "",
       "query": "artificial intelligence",
       "times": [
-        "00:00",
-        "05:00",
+        "06:45",
         "10:00",
-        "15:00",
-        "20:00"
+        "15:00"
       ],
-      "max_stories": 5,
-      "min_relevance": 8
-    },
-    {
-      "id": "kohli-gambhir",
-      "name": "Kohli–Gambhir Issue",
-      "query": "Kohli Gambhir",
-      "times": [
-        "09:00",
-        "21:00"
-      ],
-      "max_stories": 5,
-      "min_relevance": 8
-    },
-    {
-      "id": "sanofi",
-      "name": "Sanofi",
-      "query": "Sanofi",
-      "times": [
-        "09:00",
-        "21:00"
-      ],
-      "max_stories": 5,
-      "min_relevance": 8
-    },
-    {
-      "id": "microsoft",
-      "name": "Microsoft",
-      "query": "Microsoft",
-      "times": [
-        "09:00",
-        "21:00"
-      ],
+      "words": 150,
       "max_stories": 5,
       "min_relevance": 8
     }
